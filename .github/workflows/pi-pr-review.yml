@@ -226,6 +226,17 @@ on:
         required: false
         type: number
         default: 1
+      shadow-agy-models:
+        description: >-
+          agy shadow review (opt-in, for reviewer comparisons). Comma-separated agy
+          (Antigravity CLI) model ids, for example `gemini-4-hydrogen-high`. Each model is
+          one more arm of the shadow review: same prompt, diff, commit, sampling and
+          artifact, nothing posted. It needs `agy` on the runner's PATH, logged in once
+          as the runner user (there is no setup token; the CLI refreshes its own login
+          file). Empty (default) disables it.
+        required: false
+        type: string
+        default: ""
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         description: >-
@@ -1377,11 +1388,13 @@ jobs:
   # nothing: each model's review goes to a `shadow-review-<pr>` artifact only. The PR
   # author, the merge gate and the next review round (which reads prior PR comments)
   # never see it, so the arms stay independent. Same posture as `review`: read-only
-  # token, checkout credential not persisted, pi without edit/write.
+  # token, checkout credential not persisted, pi without edit/write. The opt-in agy
+  # arms (`shadow-agy-models`) run in agy's terminal sandbox, which hides its login
+  # file, with every `.agents/` folder removed from the checkout first.
   shadow-review:
     needs: [gate, review, post]
     if: >-
-      ${{ !cancelled() && inputs.shadow-pi-models != '' &&
+      ${{ !cancelled() && (inputs.shadow-pi-models != '' || inputs.shadow-agy-models != '') &&
       needs.gate.result == 'success' && needs.review.result == 'success' }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -1425,6 +1438,7 @@ jobs:
         env:
           GITHUB_TOKEN: ""
           SHADOW_MODELS: ${{ inputs.shadow-pi-models }}
+          SHADOW_AGY_MODELS: ${{ inputs.shadow-agy-models }}
           HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
           PR_NUMBER: ${{ needs.gate.outputs.pr_number }}
           JOB_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
@@ -1441,7 +1455,13 @@ jobs:
           done
           _n=${#_models[@]}
           [ "$_n" -lt 1 ] && exit 0
-          _secs=$(( (${JOB_TIMEOUT_MINUTES:-20} * 60 - 180) / _n ))
+          # The agy arms (next step) share the job's time budget.
+          _arms=$_n
+          IFS=',' read -ra _agy <<< "${SHADOW_AGY_MODELS:-}"
+          for _a in "${_agy[@]}"; do
+            [ -n "$(echo "$_a" | xargs)" ] && _arms=$(( _arms + 1 ))
+          done
+          _secs=$(( (${JOB_TIMEOUT_MINUTES:-20} * 60 - 180) / _arms ))
           [ "$_secs" -lt 120 ] && _secs=120
           for _m in "${_models[@]}"; do
             _slug="$(printf '%s' "$_m" | tr -c 'A-Za-z0-9._-' '_')"
@@ -1463,6 +1483,114 @@ jobs:
               > "$out/$_slug.json"
             echo "::endgroup::"
             echo "shadow $_m: rc=$_rc usable=$_usable"
+          done
+
+      - name: Run agy shadow reviews
+        if: steps.sample.outputs.sampled == 'true' && inputs.shadow-agy-models != ''
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ""
+          SHADOW_MODELS: ${{ inputs.shadow-pi-models }}
+          SHADOW_AGY_MODELS: ${{ inputs.shadow-agy-models }}
+          HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+          PR_NUMBER: ${{ needs.gate.outputs.pr_number }}
+          JOB_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        run: |
+          # Same arms as the pi step above, on the agy CLI. agy runs with the runner
+          # user's own login (`agy` once, interactively, on the runner host).
+          out="$RUNNER_TEMP/shadow"
+          mkdir -p "$out"
+          if ! command -v agy >/dev/null 2>&1; then
+            echo "::warning::shadow-agy-models is set but agy is not on the runner's PATH — no agy shadow review"
+            exit 0
+          fi
+          _models=()
+          IFS=',' read -ra _raw <<< "$SHADOW_AGY_MODELS"
+          for _m in "${_raw[@]}"; do
+            _m="$(echo "$_m" | xargs)"
+            [ -n "$_m" ] && _models+=("$_m")
+          done
+          _n=${#_models[@]}
+          [ "$_n" -lt 1 ] && exit 0
+          _arms=$_n
+          IFS=',' read -ra _pi <<< "${SHADOW_MODELS:-}"
+          for _p in "${_pi[@]}"; do
+            [ -n "$(echo "$_p" | xargs)" ] && _arms=$(( _arms + 1 ))
+          done
+          _secs=$(( (${JOB_TIMEOUT_MINUTES:-20} * 60 - 180) / _arms ))
+          [ "$_secs" -lt 120 ] && _secs=120
+          # agy loads hooks, MCP servers, rules and skills from any `.agents/` folder
+          # between the cwd and the repository root, and its hooks run outside the
+          # terminal sandbox. A PR could add one, so drop them all from this
+          # throwaway checkout before agy starts.
+          find . -name .agents -prune -exec rm -rf {} +
+          # agy ignores stdin, so the diff is named by path instead.
+          _prompt="$(cat "$RUNNER_TEMP/prompt.md")
+
+          The PR diff is not on stdin. Read it from the file \`$RUNNER_TEMP/pr.diff\`."
+          cat > "$RUNNER_TEMP/agy-extract.py" <<'PY'
+          import json, os, sys
+
+          def secrets(path):
+              # Every long string in agy's login file. The review must contain none.
+              try:
+                  data = json.load(open(path))
+              except Exception:
+                  return []
+              out, todo = [], [data]
+              while todo:
+                  v = todo.pop()
+                  if isinstance(v, dict):
+                      todo.extend(v.values())
+                  elif isinstance(v, list):
+                      todo.extend(v)
+                  elif isinstance(v, str) and len(v) >= 20:
+                      out.append(v)
+              return out
+
+          try:
+              j = json.load(open(sys.argv[1]))
+          except Exception as e:
+              print(f"no parseable agy output: {e}", file=sys.stderr)
+              sys.exit(1)
+          text = (j.get("response") or "").strip()
+          if j.get("status") != "SUCCESS" or "## Findings" not in text:
+              print(f"no usable agy review (status={j.get('status')}, chars={len(text)})", file=sys.stderr)
+              sys.exit(1)
+          token_file = os.environ.get("AGY_LOGIN_FILE") or os.path.expanduser(
+              "~/.gemini/antigravity-cli/antigravity-oauth-token")
+          if any(s in text for s in secrets(token_file)):
+              print("agy review contains its login token — dropped", file=sys.stderr)
+              sys.exit(1)
+          u = j.get("usage") or {}
+          i, o = u.get("input_tokens", 0), u.get("output_tokens", 0)
+          r, cr = u.get("thinking_tokens", 0), u.get("cache_read_tokens", 0)
+          print("\n".join([
+              text, "", "### Token Usage", "",
+              f"Input tokens: `{i}`", f"Output tokens: `{o}`", f"Reasoning tokens: `{r}`",
+              f"Cache read tokens: `{cr}`", "Cache write tokens: `0`",
+              f"Total tokens: `{u.get('total_tokens', i + o + r)}`",
+          ]))
+          PY
+          for _m in "${_models[@]}"; do
+            _slug="agy_$(printf '%s' "$_m" | tr -c 'A-Za-z0-9._-' '_')"
+            echo "::group::agy shadow — $_m (limit ${_secs}s)"
+            _start=$(date +%s)
+            _rc=0
+            timeout --kill-after=30s "${_secs}s" \
+              agy -p "$_prompt" --model "$_m" --sandbox --dangerously-skip-permissions \
+              --disable-slash-commands --output-format json \
+              < /dev/null > "$out/$_slug.raw.json" || _rc=$?
+            _usable=true
+            python3 "$RUNNER_TEMP/agy-extract.py" "$out/$_slug.raw.json" \
+              > "$out/$_slug.md" || _usable=false
+            [ "$_usable" = true ] || rm -f "$out/$_slug.md"
+            rm -f "$out/$_slug.raw.json"
+            printf '{"pr": %s, "commit": "%s", "model": "agy/%s", "rc": %s, "usable": %s, "seconds": %s}\n' \
+              "$PR_NUMBER" "$HEAD_SHA" "$_m" "$_rc" "$_usable" "$(( $(date +%s) - _start ))" \
+              > "$out/$_slug.json"
+            echo "::endgroup::"
+            echo "agy shadow $_m: rc=$_rc usable=$_usable"
           done
 
       - name: Upload shadow reviews
