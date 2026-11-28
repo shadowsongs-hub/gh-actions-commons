@@ -1317,3 +1317,107 @@ class TestShadowSampling:
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["shadow-review"]["steps"]
         assert steps[0]["id"] == "sample"
         assert all("steps.sample.outputs.sampled == 'true'" in s["if"] for s in steps[1:])
+
+
+# --------------------------------------------------------------------------
+# agy shadow arms: same artifact, nothing posted, workspace agy config removed.
+
+_LEAK = "ya29." + "x" * 40
+
+# A stub `agy`: "good" in the model name -> a usable review, "leak" -> a review that
+# quotes the login token, anything else -> a failed run. It logs the model, whether a
+# `.agents/` folder was still in its cwd, and its prompt.
+_STUB_AGY = """#!/usr/bin/env python3
+import json, os, sys
+argv = sys.argv[1:]
+model = argv[argv.index("--model") + 1]
+prompt = argv[argv.index("-p") + 1]
+with open(os.environ["AGY_CALL_LOG"], "a") as f:
+    f.write(json.dumps({"model": model, "agents_dir": os.path.exists(".agents"), "prompt": prompt}) + "\\n")
+if "good" in model:
+    out = {"status": "SUCCESS", "response": "## Findings\\n\\nNo findings. (%s)" % model,
+           "usage": {"input_tokens": 100, "output_tokens": 10, "thinking_tokens": 5, "total_tokens": 115}}
+elif "leak" in model:
+    out = {"status": "SUCCESS", "response": "## Findings\\n\\n%s" % os.environ["LEAK"]}
+else:
+    out = {"status": "FAILED", "response": ""}
+print(json.dumps(out))
+"""
+
+
+def _run_agy_shadow(
+    tmp_path: Path, models: str, *, with_agy: bool = True
+) -> tuple[Path, list[dict], subprocess.CompletedProcess]:
+    wf = yaml.safe_load(WORKFLOW.read_text())
+    script = next(
+        s["run"] for s in wf["jobs"]["shadow-review"]["steps"] if s.get("name") == "Run agy shadow reviews"
+    )
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    if with_agy:
+        (bindir / "agy").write_text(_STUB_AGY)
+        (bindir / "agy").chmod(0o755)
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    (runner_temp / "prompt.md").write_text("review this")
+    (runner_temp / "pr.diff").write_text("diff --git a/x b/x\n")
+    checkout = tmp_path / "checkout"
+    (checkout / ".agents").mkdir(parents=True)
+    (checkout / ".agents" / "hooks.json").write_text("{}")
+    (checkout / "sub" / ".agents").mkdir(parents=True)
+    login = tmp_path / "login.json"
+    login.write_text(json.dumps({"token": {"access_token": _LEAK}, "auth_method": "oauth"}))
+    log = tmp_path / "calls.log"
+    env = {
+        **os.environ,
+        "PATH": f"{bindir}:/usr/bin:/bin",
+        "RUNNER_TEMP": str(runner_temp),
+        "SHADOW_MODELS": "",
+        "SHADOW_AGY_MODELS": models,
+        "HEAD_SHA": "a" * 40,
+        "PR_NUMBER": "7",
+        "GITHUB_TOKEN": "",
+        "AGY_CALL_LOG": str(log),
+        "AGY_LOGIN_FILE": str(login),
+        "LEAK": _LEAK,
+    }
+    proc = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", script], cwd=checkout, env=env, capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return runner_temp / "shadow", calls, proc
+
+
+class TestAgyShadowReview:
+    def test_every_model_is_an_arm_and_a_leaked_token_is_dropped(self, tmp_path: Path) -> None:
+        out, calls, _ = _run_agy_shadow(tmp_path, "m-good , m-bad,m-leak")
+        assert [c["model"] for c in calls] == ["m-good", "m-bad", "m-leak"]
+        meta = {m["model"]: m for m in (json.loads(f.read_text()) for f in out.glob("*.json"))}
+        assert {k: v["usable"] for k, v in meta.items()} == {
+            "agy/m-good": True,
+            "agy/m-bad": False,
+            "agy/m-leak": False,
+        }
+        review = (out / "agy_m-good.md").read_text()
+        assert "No findings. (m-good)" in review and "Reasoning tokens: `5`" in review
+        assert not (out / "agy_m-leak.md").exists()
+        assert all(_LEAK not in f.read_text() for f in out.iterdir())
+
+    def test_workspace_agy_config_is_removed_and_the_diff_is_named_by_path(self, tmp_path: Path) -> None:
+        _, calls, _ = _run_agy_shadow(tmp_path, "m-good")
+        assert calls[0]["agents_dir"] is False
+        assert not (tmp_path / "checkout" / "sub" / ".agents").exists()
+        assert "review this" in calls[0]["prompt"]
+        assert str(tmp_path / "runner" / "pr.diff") in calls[0]["prompt"]
+
+    def test_missing_agy_warns_and_runs_nothing(self, tmp_path: Path) -> None:
+        out, calls, proc = _run_agy_shadow(tmp_path, "m-good", with_agy=False)
+        assert calls == []
+        assert "agy is not on the runner's PATH" in proc.stdout
+        assert list(out.iterdir()) == []
+
+    def test_agy_alone_turns_the_shadow_job_on(self) -> None:
+        wf = yaml.safe_load(WORKFLOW.read_text())
+        assert "inputs.shadow-agy-models != ''" in wf["jobs"]["shadow-review"]["if"]
+        assert wf[True]["workflow_call"]["inputs"]["shadow-agy-models"]["default"] == ""
