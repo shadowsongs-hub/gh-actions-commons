@@ -1317,3 +1317,115 @@ class TestShadowSampling:
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["shadow-review"]["steps"]
         assert steps[0]["id"] == "sample"
         assert all("steps.sample.outputs.sampled == 'true'" in s["if"] for s in steps[1:])
+
+
+# --------------------------------------------------------------------------
+# workflow_run gate: one review per commit when several required workflows each fire
+# the caller. Drives the REAL gate script with the dispatch harness, switched to a
+# workflow_run event whose triggering run is `input.trigger`.
+# --------------------------------------------------------------------------
+
+_WORKFLOW_RUN_HARNESS = _DISPATCH_HARNESS.replace(
+    "repos: { listPullRequestsAssociatedWithCommit: async () => ({ data: [] }) },",
+    "repos: { listPullRequestsAssociatedWithCommit: async () => ({ data: [input.pr] }) },",
+).replace(
+    "const context = { eventName: 'workflow_dispatch', workflow: 'pi PR Review', "
+    "repo: { owner: 'o', repo: 'r' }, payload: {} };",
+    "const context = { eventName: 'workflow_run', workflow: 'pi PR Review', "
+    "repo: { owner: 'o', repo: 'r' }, payload: { workflow_run: input.trigger } };",
+)
+
+
+def _wr_run(name: str, run_id: int, updated_at: str, n: int = 1) -> dict:
+    return {
+        "id": run_id,
+        "name": name,
+        "event": "pull_request",
+        "head_sha": _HEAD,
+        "status": "completed",
+        "conclusion": "success",
+        "run_number": n,
+        "updated_at": updated_at,
+    }
+
+
+def _run_workflow_run_gate(
+    tmp_path: Path, *, trigger: dict, runs: list[dict], required: str
+) -> dict:
+    assert "workflow_run" in _WORKFLOW_RUN_HARNESS, "harness switch did not apply"
+    script_f = tmp_path / "gate.js"
+    script_f.write_text(_gate_script())
+    harness = tmp_path / "workflow-run-harness.js"
+    harness.write_text(_WORKFLOW_RUN_HARNESS)
+    pr = {
+        "number": 7,
+        "state": "open",
+        "draft": False,
+        "head": {"sha": _HEAD, "repo": {"full_name": "o/r"}},
+        "base": {"ref": "main"},
+    }
+    payload = {"pr": pr, "files": ["src/app.py"], "runs": runs, "comments": [], "trigger": trigger}
+    proc = subprocess.run(
+        ["node", str(harness), str(script_f), json.dumps(payload)],
+        env={
+            **os.environ,
+            "SKIP_PATHS": "",
+            "REQUIRED_WORKFLOWS": required,
+            "DISPATCH_PR_NUMBER": "",
+            "MAX_REBUTTAL_REVIEWS": "1",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, f"gate script failed: {proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+@pytest.mark.skipif(not _HAVE_NODE, reason="node not available")
+class TestWorkflowRunOneReviewPerCommit:
+    CI = _wr_run("CI", 101, "2026-11-29T10:05:00Z")
+    GUARDS = _wr_run("repo-guards", 102, "2026-11-29T10:01:00Z")
+
+    def test_last_required_run_to_finish_reviews(self, tmp_path: Path) -> None:
+        out = _run_workflow_run_gate(
+            tmp_path, trigger=self.CI, runs=[self.CI, self.GUARDS], required="CI,repo-guards"
+        )
+        assert out["should_review"] == "true"
+
+    def test_earlier_finisher_skips_when_both_are_green(self, tmp_path: Path) -> None:
+        out = _run_workflow_run_gate(
+            tmp_path, trigger=self.GUARDS, runs=[self.CI, self.GUARDS], required="CI,repo-guards"
+        )
+        assert out["should_review"] == "false"
+        assert out["skip_reason"] == "not-last-required-run"
+
+    def test_tie_on_finish_time_lets_exactly_one_event_review(self, tmp_path: Path) -> None:
+        a = _wr_run("CI", 201, "2026-11-29T10:05:00Z")
+        b = _wr_run("repo-guards", 202, "2026-11-29T10:05:00Z")
+        outs = [
+            _run_workflow_run_gate(tmp_path, trigger=t, runs=[a, b], required="CI,repo-guards")
+            for t in (a, b)
+        ]
+        assert [o["should_review"] for o in outs] == ["false", "true"]
+
+    def test_single_required_workflow_is_unchanged(self, tmp_path: Path) -> None:
+        later_other = _wr_run("Nightly", 300, "2026-11-29T11:00:00Z")
+        out = _run_workflow_run_gate(
+            tmp_path, trigger=self.CI, runs=[self.CI, later_other], required="CI"
+        )
+        assert out["should_review"] == "true"
+
+    def test_other_workflow_still_running_skips_as_not_green(self, tmp_path: Path) -> None:
+        running = dict(self.CI, status="in_progress", conclusion=None)
+        out = _run_workflow_run_gate(
+            tmp_path, trigger=self.GUARDS, runs=[running, self.GUARDS], required="CI,repo-guards"
+        )
+        assert out["skip_reason"] == "ci-not-green"
+
+
+def test_cancelled_run_posts_nothing() -> None:
+    """A run cancelled by a newer run of the same PR must not post a REVIEW DID NOT RUN."""
+    wf = yaml.safe_load(WORKFLOW.read_text())
+    cond = wf["jobs"]["post"]["if"]
+    assert "!cancelled()" in cond
+    assert "always()" not in cond

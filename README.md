@@ -209,7 +209,9 @@ caller, not in this shared workflow, so the CI workflow name(s) are named once, 
 in `on.workflow_run.workflows` (and, for more than one, in `required-workflows`). This
 shared workflow stays CI-agnostic: it is handed the completed run and verifies the named
 workflow(s) are all green on that commit. `workflow_run` re-fires as each named workflow
-finishes, and an internal idempotency guard collapses those firings into a single review.
+finishes. Only the firing of the last required run to finish reviews; the others skip with
+`not-last-required-run`, so a commit gets one review even when a queued gate runs after every
+workflow is green. A run that a newer run of the same PR cancels posts no comment.
 
 Notes specific to `workflow_run`:
 
