@@ -809,13 +809,24 @@ jobs:
               "$(cat "$RUNNER_TEMP/prompt.md")" \
               < "$RUNNER_TEMP/pr.diff" \
               > "$RUNNER_TEMP/pi-events.jsonl" || _rc=$?
+            _timed_out=false
             if [ "$_rc" = 124 ] || [ "$_rc" = 137 ]; then
+              _timed_out=true
               echo "pi attempt timed out after $_limit"
             elif [ "$_rc" != 0 ]; then
               echo "pi exited non-zero (see events)"
             fi
-            if python3 "$RUNNER_TEMP/pi-extract-review.py" "$RUNNER_TEMP/pi-events.jsonl" \
-                 > "$RUNNER_TEMP/pi-review.md"; then
+            _ok=true
+            python3 "$RUNNER_TEMP/pi-extract-review.py" "$RUNNER_TEMP/pi-events.jsonl" \
+              > "$RUNNER_TEMP/pi-review.md" || _ok=false
+            # A timed-out attempt never counts, even when its last text looks like a
+            # review: the model was still working, so that text is not its answer.
+            if [ "$_timed_out" = true ] && [ "$_ok" = true ]; then
+              printf '<!-- pi-pr-review-failed -->\n\n## ⚠️ REVIEW DID NOT RUN\n\npi attempt timed out after %s before it finished the review\n' \
+                "$_limit" > "$RUNNER_TEMP/pi-review.md"
+              _ok=false
+            fi
+            if [ "$_ok" = true ]; then
               used="$_m"
               echo "::endgroup::"
               echo "usable review from $_m"
@@ -1167,13 +1178,24 @@ jobs:
               "$(cat "$RUNNER_TEMP/prompt.md")" \
               < "$RUNNER_TEMP/pr.diff" \
               > "$RUNNER_TEMP/pi-events.jsonl" || _rc=$?
+            _timed_out=false
             if [ "$_rc" = 124 ] || [ "$_rc" = 137 ]; then
+              _timed_out=true
               echo "pi attempt timed out after $_limit"
             elif [ "$_rc" != 0 ]; then
               echo "pi exited non-zero (see events)"
             fi
-            if python3 "$RUNNER_TEMP/pi-extract-review.py" "$RUNNER_TEMP/pi-events.jsonl" \
-                 > "$RUNNER_TEMP/pi-review.md"; then
+            _ok=true
+            python3 "$RUNNER_TEMP/pi-extract-review.py" "$RUNNER_TEMP/pi-events.jsonl" \
+              > "$RUNNER_TEMP/pi-review.md" || _ok=false
+            # A timed-out attempt never counts, even when its last text looks like a
+            # review: the model was still working, so that text is not its answer.
+            if [ "$_timed_out" = true ] && [ "$_ok" = true ]; then
+              printf '<!-- pi-pr-review-failed -->\n\n## ⚠️ REVIEW DID NOT RUN\n\npi attempt timed out after %s before it finished the review\n' \
+                "$_limit" > "$RUNNER_TEMP/pi-review.md"
+              _ok=false
+            fi
+            if [ "$_ok" = true ]; then
               used="$_m"
               echo "::endgroup::"
               echo "usable review from $_m"

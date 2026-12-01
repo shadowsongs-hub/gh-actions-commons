@@ -5,6 +5,11 @@ Usage: pi-extract-review.py <events.jsonl>
 Prints the last assistant message text (the review) followed by a
 `### Token Usage` section aggregated across the run's assistant turns.
 Exits 0 on a usable review, 1 on an unusable one.
+
+Usable means the last assistant text carries the prompt's `## Findings` section,
+the same rule the Claude step applies. Any other text is a cut-off run: a model
+stopped by the attempt time limit leaves its last progress note ("Let me check
+the tests..."), which must fall through to the next model, not be posted.
 """
 
 import json
@@ -78,7 +83,7 @@ token_block = [
     f"Total tokens: `{usage_total['input'] + usage_total['output'] + usage_total['cacheRead'] + usage_total['cacheWrite']}`",
 ]
 
-if final.strip():
+if "## Findings" in final:
     # Usable review: neutralize any HTML comment markers in model text so a
     # model that echoes the failure marker cannot forge a failure signal.
     sanitized = final.replace("<!--", "&lt;!--")
@@ -89,6 +94,11 @@ if final.strip():
 # Unusable: classify into one of three buckets and emit the failure signal.
 if not file_opened or not has_valid_events:
     cause = "pi produced no events file — the agent did not start"
+elif final.strip():
+    cause = (
+        "pi's last reply had no `## Findings` section"
+        " — the run stopped before the review was written (time limit or a cut-off reply)"
+    )
 elif usage_total["input"] == 0:
     cause = (
         "pi returned no content and consumed 0 input tokens"

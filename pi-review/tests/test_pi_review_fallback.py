@@ -48,8 +48,17 @@ for i, a in enumerate(argv):
         model = argv[i + 1]
 if os.environ.get("PI_CALL_LOG"):
     open(os.environ["PI_CALL_LOG"], "a").write(model + "\\n")
+# "partial": a progress note with no `## Findings`, as a run cut off mid-review leaves.
+# "early": a Findings draft written, then the model keeps working until killed.
+if "partial" in model or "early" in model:
+    text = "## Findings\\n\\n- [Low] draft" if "early" in model else "Let me check the tests."
+    print(json.dumps({"type": "message_end", "message": {"role": "assistant",
+        "content": [{"type": "text", "text": text}],
+        "usage": {"input": 100, "output": 5}}}), flush=True)
 if "hang" in model:
     time.sleep(120)
+if "partial" in model or "early" in model:
+    sys.exit(0)
 usable = "good" in model
 content = [{"type": "text", "text": "## Findings\\n\\nNo findings. (%s)" % model}] if usable else []
 evt = {
@@ -1031,6 +1040,30 @@ class TestPerAttemptTimeLimit:
         assert proc.returncode == 0
         assert model == "good-two"
         assert "timed out after 0.03m" in proc.stdout
+
+    @pytest.mark.parametrize(
+        ("first", "extra_env"),
+        [
+            ("partial-one", {}),
+            ("early-hang-one", {"PI_ATTEMPT_TIMEOUT_MINUTES": "0.03"}),
+        ],
+        ids=["reply-without-findings", "timed-out-after-a-findings-draft"],
+    )
+    def test_cut_off_attempt_falls_through(
+        self, tmp_path: Path, first: str, extra_env: dict[str, str]
+    ) -> None:
+        """A cut-off run is not a review (hl-stacks PR #265 posted one with no Findings)."""
+        model, review, proc = _run_chain_full(tmp_path, f"{first},good-two", **extra_env)
+        assert proc.returncode == 0
+        assert model == "good-two"
+        assert "draft" not in review and "Let me check" not in review
+
+    def test_cut_off_only_attempt_publishes_the_failure(self, tmp_path: Path) -> None:
+        model, review, rc = _run_chain(tmp_path, "partial-only")
+        assert rc == 0
+        assert model.startswith("NONE")
+        assert FAILURE_MARKER in review
+        assert "no `## Findings` section" in review
 
     def test_auto_limit_splits_the_job_budget(self, tmp_path: Path) -> None:
         _, _, proc = _run_chain_full(
