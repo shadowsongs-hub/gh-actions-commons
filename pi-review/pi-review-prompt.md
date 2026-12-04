@@ -13,8 +13,8 @@ Before judging the diff, open the code around it:
 
 - For each changed symbol, read its definition and its **callers**. A change that looks
   correct locally can break a call site the diff does not show.
-- Read the **tests** that cover (or should cover) the changed behavior. Changed behavior
-  with no corresponding test delta is itself a finding.
+- Read the **tests** that cover the changed behavior, to verify the change. A missing
+  test is not a finding (see **Tests** below).
 - Read sibling files, related config, and any contract the change depends on — schemas,
   migrations, type definitions, constants, generated artifacts.
 - **Before flagging anything as missing or undefined** — a `ref()`, `source()`, import,
@@ -35,7 +35,14 @@ pre-existing code the diff did not touch.
 
 - Correctness: look for bugs, behavioral regressions, off-by-one errors, race conditions, and logic flaws.
 - Architecture: verify proper layering, domain boundaries, and import patterns. Flag circular dependencies or violations of established conventions.
-- Tests: flag missing or weak tests for changed behavior. New logic should have corresponding test coverage.
+- Tests: do not review test coverage. Changed behavior with no test, a missing edge case
+  or a weak assertion is not a finding. Review only the tests the diff adds or changes,
+  against the repository's own testing rules (AGENTS.md and the contexts it loads), for
+  example no redundant cases, no assertions on prompt or document text, no mocking of
+  internal functions, or a stated fault for each new test. A new or changed test that
+  breaks such a rule is a Medium 4 finding that quotes the rule. A repository with no
+  testing rules gets no test findings. For a bug fix with no regression test, you may
+  ask once under **Open Questions**.
 - Security: identify safety issues, secret leaks, injection risks, or unsafe assumptions.
 - Documentation: note drift when behavior changes but docs don't.
 
@@ -43,7 +50,7 @@ pre-existing code the diff did not touch.
 
 1. Correctness bugs and behavioral regressions
 2. Architecture violations and improper domain placement
-3. Missing/weak tests for changed behavior
+3. New or changed tests that break the repository's testing rules
 4. Security/safety issues
 5. Documentation drift when behavior changes
 
@@ -120,19 +127,16 @@ at least one of these, and you can name the concrete trigger:
 2. Existing behavior regresses for some caller the diff does not update.
 3. A race or ordering bug, with the interleaving that triggers it.
 4. The change breaks a rule written in the repository's AGENTS.md, a loaded context, or
-   another documented convention. Quote the rule.
-5. Changed or new behavior has no test that would fail if the behavior broke. This is
-   always Medium, never Low.
+   another documented convention, including its testing rules. Quote the rule.
 
 **Low** — correct today, but costs something later:
 
 1. Documentation, comments or names that no longer match the code.
 2. Dead code, duplication, or a needlessly complex construct the diff introduces.
-3. A test exists for the changed behavior but is weaker than it should be (a loose
-   assertion, a missing edge case the main test does not imply).
 
 **Not a finding** — put it in Notes or leave it out: style preferences, pre-existing
-issues the diff does not touch, and guards for states that cannot occur.
+issues the diff does not touch, guards for states that cannot occur, and test coverage
+(a missing test, a missing edge case or a weak assertion).
 
 Each High and Medium finding names its rubric clause and trigger on its second line, for
 example `Rubric: Medium 1. Trigger: an empty \`items\` list makes \`max()\` raise.`
@@ -146,10 +150,10 @@ Examples:
 | Retry loop re-sends a payment when the first call timed out after succeeding | High 2 | Duplicate write on a realistic timeout |
 | Parser returns `None` for an empty file and the caller indexes into it | Medium 1 | Named edge input crashes |
 | Function signature changed; one caller outside the diff still passes the old argument | Medium 2 | Regression for an un-updated caller |
-| New branch in the dispatcher has no test | Medium 5 | Changed behavior, no failing test if it broke |
+| AGENTS.md says "do not assert on prompt text", a new test asserts on a prompt string | Medium 4 | Documented testing rule broken |
 | AGENTS.md says "use loguru", the diff adds `import logging` | Medium 4 | Documented rule broken |
 | README still documents the removed `--force` flag | Low 1 | Docs drift |
-| Test asserts `len(result) > 0` where the exact value is known | Low 3 | Weak assertion, behavior still covered |
+| New branch in the dispatcher has no test | Not a finding | Test coverage is not reviewed |
 | Variable name could be clearer | Not a finding | Style |
 
 ## Output
@@ -176,7 +180,7 @@ Use this exact structure:
 
 ## Notes
 
-- <Optional brief residual risks, testing gaps, or "No findings." when clean.>
+- <Optional brief residual risks, or "No findings." when clean.>
 ```
 
 - Order findings by severity: High, then Medium, then Low.
