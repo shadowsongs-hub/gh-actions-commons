@@ -7,6 +7,7 @@ Shared, generic CI building blocks for GitHub Actions: reusable workflows and co
 | Unit | Kind | Status | Purpose |
 |------|------|--------|---------|
 | [`pi-pr-review`](.github/workflows/pi-pr-review.yml) | Reusable workflow | ✅ **Current** | AI PR review via [pi.dev](https://pi.dev). Two-job, hardened. |
+| [`conductor-review`](.github/workflows/conductor-review.yml) | Reusable workflow | ✅ **Current** | Asks the conductor for a PR review. Request-only: no model, no write token, no checkout. |
 | [`release-please-lint`](release-please-lint/) | Composite action | ✅ **Current** | Fails when a release-please setup would skip a release or never trigger a deploy. |
 | [`junit-go-dark-guard`](junit-go-dark-guard/) | Composite action | ✅ **Current** | Fails when a test suite ran nothing or skipped everything, which a test step reports as green. |
 | [`registry-tag-exists`](registry-tag-exists/) | Composite action | ✅ **Current** | Checks whether an image tag is already in a v2 registry, to publish each version once. |
@@ -398,6 +399,111 @@ write-scoped `post` job exists precisely to keep the agent tokenless.
 > agent step in a container/VM with no host credentials or network — or to restrict tools
 > to a read-only allowlist, sacrificing agentic investigation. **Adopting this workflow
 > does not close it.** Track per-repo.
+
+---
+
+## `conductor-review` (current)
+
+A thin, **request-only** PR reviewer. It asks the conductor for a review of the pull
+request's head and mirrors the result in its own check. It runs **no model**, needs no
+model login, and holds **no GitHub write token**: the conductor writes the
+`conductor-review` commit status and the PR comment itself. It does not check out the
+repository and never reads the PR's code — the only thing it sends is the repo name, the
+PR number and the head SHA.
+
+When the conductor cannot be reached at all, the job fails with
+**`conductor unreachable`**. That red check is the expected signal that the conductor is
+down, not a wiring mistake.
+
+### Result mapping
+
+| Conductor answer | Job result and message |
+|---|---|
+| record `done`, verdict `none` or `low` | ✅ pass: `conductor review: <verdict>, <n> findings` |
+| record `done`, verdict `medium` or `high` | ❌ fail: `conductor review: <verdict>, <n> findings` |
+| record `failed` | ❌ fail: `conductor review failed: <failure>` |
+| `409 stale_head` | ✅ pass with a notice: a newer head gets its own review |
+| `409 pr_not_open` | ✅ pass with a notice: a closed PR has no head to gate |
+| `404 unknown_repo` | ❌ fail: `<repo> is not a conductor-managed repo` |
+| conductor unreachable (refused, DNS, timeout, `502`/`503`/`504` with no error code) | ❌ fail: `conductor unreachable: <reason>` |
+| no result within 45 minutes | ❌ fail: `conductor review did not finish in 45 minutes (status <s>)` |
+| any other error | ❌ fail: `conductor refused the review: <status> <code>: <message>` |
+
+### Inputs
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `conductor-url` | **required** | Base URL of the conductor, no trailing slash. Pass it from a repository variable, for example `${{ vars.CONDUCTOR_URL }}`. |
+| `runs-on` | `self-hosted` | Runner label. The runner needs `python3` and a network path to the conductor. |
+| `pr-number` | `""` | The PR to review, for `workflow_dispatch` callers only. `pull_request` and `workflow_run` events carry their own. |
+
+Secret: `CONDUCTOR_REVIEW_TOKEN` (**required**) — the bearer token the conductor accepts
+for `POST /api/v1/review`.
+
+### Setup
+
+1. **Create the secret** with the token the conductor issued for this repo:
+
+   ```bash
+   gh secret set CONDUCTOR_REVIEW_TOKEN
+   ```
+
+2. **Set the conductor's base URL** as a repository variable (this reads `vars.CONDUCTOR_URL`
+   in the caller below):
+
+   ```bash
+   gh variable set CONDUCTOR_URL
+   ```
+
+3. **Use a self-hosted runner** labelled `self-hosted` (or pass your own label as
+   `runs-on`) that has `python3` and can reach the conductor.
+
+4. **Add the caller workflow.** Grant no permissions: this workflow needs none.
+
+   ```yaml
+   # .github/workflows/conductor-review.yml
+   name: Conductor Review
+
+   on:
+     workflow_run:
+       workflows: ["CI"]          # your CI workflow name(s)
+       types: [completed]
+     workflow_dispatch:
+       inputs:
+         pr-number:
+           description: PR to review
+           required: true
+           type: string
+
+   jobs:
+     conductor-review:
+       uses: shadowsongs-hub/gh-actions-commons/.github/workflows/conductor-review.yml@main
+       permissions: {}
+       with:
+         conductor-url: ${{ vars.CONDUCTOR_URL }}
+         pr-number: ${{ inputs.pr-number }}
+       secrets:
+         CONDUCTOR_REVIEW_TOKEN: ${{ secrets.CONDUCTOR_REVIEW_TOKEN }}
+   ```
+
+   A `workflow_run` caller fires when CI finishes; the workflow skips (green, no call)
+   unless that run was triggered by a `pull_request` and concluded `success`. A
+   `pull_request` trigger works too, but `workflow_run` avoids asking for a review of a
+   commit that failed CI.
+
+   Do **not** add a `concurrency:` block to the caller: this workflow declares its own
+   group (`conductor-review-reusable-<repo>-<pr>`), and a shared group deadlocks the
+   caller against the called run.
+
+5. **Re-review on demand.** The `workflow_dispatch` trigger re-requests a review of the
+   PR's current head. Dispatch on the **PR branch**, so the run's commit is the PR head:
+
+   ```bash
+   gh workflow run conductor-review.yml --ref <pr-branch> -f pr-number=<n>
+   ```
+
+   If the dispatch ref is not the PR head, the conductor answers `409 stale_head` and the
+   job passes with a notice naming `--ref`.
 
 ---
 
