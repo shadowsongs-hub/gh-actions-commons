@@ -80,17 +80,17 @@ pytest tests/ -v --tb=short
 <!-- opsx:phase-summary:1:end -->
 
 
-- [ ] 1.1 Add `.github/workflows/conductor-review.yml` with `on: workflow_call`, inputs
+- [x] 1.1 Add `.github/workflows/conductor-review.yml` with `on: workflow_call`, inputs
       `runs-on` (default `self-hosted`), `conductor-url` (required), `pr-number`
       (optional, default empty), and the required secret `CONDUCTOR_REVIEW_TOKEN`.
       One job `review` with `permissions: {}`, `timeout-minutes: 50`, job `env`
       `CONDUCTOR_POLL_SECONDS: "15"` and `CONDUCTOR_POLL_DEADLINE_SECONDS: "2700"`,
       and the concurrency block of design D8. Add a header comment that states the
       security posture (no checkout, no model, no write token) and links design D1.
-- [ ] 1.2 Add step 1 `Resolve the pull request` (`id: resolve`, `shell: python3 {0}`)
+- [x] 1.2 Add step 1 `Resolve the pull request` (`id: resolve`, `shell: python3 {0}`)
       per design D2 and D3. It writes `skip`, `pr_number` and `head_sha` to
       `GITHUB_OUTPUT` and prints a notice on a skip.
-- [ ] 1.3 Add step 2 `Request the conductor review` (`shell: python3 {0}`,
+- [x] 1.3 Add step 2 `Request the conductor review` (`shell: python3 {0}`,
       `if: steps.resolve.outputs.skip != 'true'`) that posts the request, polls the
       record and ends per design D4 to D7. Pass the URL, token, repo, PR and SHA as
       step `env`. Print nothing secret (design D9).
@@ -105,7 +105,7 @@ pytest tests/ -v --tb=short
 <!-- opsx:phase-summary:2:end -->
 
 
-- [ ] 2.1 Add `conductor-review/tests/test_conductor_review.py`. It loads both step
+- [x] 2.1 Add `conductor-review/tests/test_conductor_review.py`. It loads both step
       scripts from the workflow YAML and runs them with `python3` against a stub HTTP
       server on `127.0.0.1`, with a written event file and short poll values. The
       existing CI glob `*/tests` collects it, so `ci.yml` does not change.
@@ -140,7 +140,7 @@ pytest tests/ -v --tb=short
 <!-- opsx:phase-summary:3:end -->
 
 
-- [ ] 3.1 Add a Catalog row for `conductor-review` (reusable workflow, current) and a
+- [x] 3.1 Add a Catalog row for `conductor-review` (reusable workflow, current) and a
       `conductor-review` section: what it does, the result table of design D4, and caller
       setup (the `CONDUCTOR_REVIEW_TOKEN` secret, a `CONDUCTOR_URL` variable, a
       self-hosted runner with `python3` that can reach the conductor, and a caller
@@ -157,7 +157,7 @@ pytest tests/ -v --tb=short
 <!-- opsx:phase-summary:4:end -->
 
 
-- [ ] 4.1 Run `python -m pytest --import-mode=importlib -q */tests` from the repo root
+- [x] 4.1 Run `python -m pytest --import-mode=importlib -q */tests` from the repo root
       and `actionlint .github/workflows/conductor-review.yml` (when actionlint is on the
       runner); both pass, and `git diff origin/main -- .github/workflows/pi-pr-review.yml`
       is empty.

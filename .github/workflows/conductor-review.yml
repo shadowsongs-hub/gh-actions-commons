@@ -1,0 +1,316 @@
+name: Conductor Review (reusable)
+
+# Thin, request-only PR review that asks the conductor for a review and mirrors the
+# record's result in this job. It REPLACES `pi-pr-review.yml` for a caller repo: no
+# model login, no write token, no checkout, nothing of the PR's code is ever read here.
+#
+# Security posture (design D1, D9):
+#   - ONE job with `permissions: {}`. This workflow never holds even a read-only GitHub
+#     token, so it cannot read a private repo's PR and does not try to.
+#   - No `actions/checkout`, no model, no agent. Nothing from the pull request is fetched
+#     or executed: the only inputs are the event payload's PR number and head SHA.
+#   - The conductor's bearer token arrives as the `CONDUCTOR_REVIEW_TOKEN` secret and is
+#     passed to the request step as an env var. It is never printed; neither is the
+#     conductor URL (the step prints only the PR, the short head SHA and the review id).
+#   - The conductor (not this workflow) writes the `conductor-review` commit status and
+#     the PR comment. This job's own red/green check is a mirror of the record.
+#
+# The repo is PUBLIC: the placeholder names below (`vars.CONDUCTOR_URL`, a self-hosted
+# runner) are the only identifiers, and no address, token or runner name belongs here.
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: >-
+          Runner label for the job. Defaults to `self-hosted`; the runner must have
+          `python3` and be able to reach the conductor.
+        required: false
+        type: string
+        default: self-hosted
+      conductor-url:
+        description: >-
+          Base URL of the conductor, no trailing slash, for example the
+          `vars.CONDUCTOR_URL` repository variable. The workflow calls
+          `<conductor-url>/api/v1/review`.
+        required: true
+        type: string
+      pr-number:
+        description: >-
+          PR to review, for `workflow_dispatch` callers only. Forward your caller's own
+          dispatch input. `pull_request` and `workflow_run` events carry their own number.
+        required: false
+        type: string
+        default: ""
+    secrets:
+      CONDUCTOR_REVIEW_TOKEN:
+        description: >-
+          Bearer token the conductor accepts for `POST /api/v1/review`. Required.
+        required: true
+
+# A caller and callee that share a concurrency group deadlock (the caller holds the
+# group while the called run waits for it). This group is namespaced with
+# `conductor-review-reusable-` so a caller's own group cannot collide with it. The key
+# falls back across trigger modes: `pull_request` carries the number, `workflow_run`
+# carries only the head branch, and `workflow_dispatch` carries the input.
+#
+# Cancelling a superseded poll does NOT cancel the conductor's review: the conductor
+# keeps working on the record and writes its own status and comment.
+concurrency:
+  group: conductor-review-reusable-${{ github.repository }}-${{ github.event.pull_request.number || github.event.workflow_run.head_branch || inputs.pr-number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 50
+    permissions: {}
+    env:
+      CONDUCTOR_POLL_SECONDS: "15"
+      CONDUCTOR_POLL_DEADLINE_SECONDS: "2700"
+    steps:
+      - name: Resolve the pull request
+        id: resolve
+        shell: python3 {0}
+        env:
+          PR_NUMBER: ${{ inputs.pr-number }}
+        run: |
+          import json
+          import os
+          import sys
+
+          def write_output(key, value):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+                  handle.write(f"{key}={value}\n")
+
+          def notice(message):
+              print(f"::notice::{message}")
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+          def skip(message):
+              notice(message)
+              write_output("skip", "true")
+              write_output("pr_number", "")
+              write_output("head_sha", "")
+              sys.exit(0)
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as handle:
+              payload = json.load(handle)
+
+          if event_name == "pull_request":
+              pr = payload.get("pull_request") or {}
+              number = pr.get("number")
+              head_sha = (pr.get("head") or {}).get("sha")
+              if not number or not head_sha:
+                  fail("pull_request payload carries no PR number or head SHA")
+
+          elif event_name == "workflow_run":
+              run = payload.get("workflow_run") or {}
+              # Same gate rules as pi-pr-review.yml: only a successful, PR-triggered run.
+              if run.get("event") != "pull_request":
+                  skip("workflow_run was not triggered by a pull_request; nothing to review")
+              if run.get("conclusion") != "success":
+                  skip(f"workflow_run concluded {run.get('conclusion')}, not success; nothing to review")
+              pull_requests = run.get("pull_requests") or []
+              if not pull_requests:
+                  skip("workflow_run carries no pull request (fork PR?); nothing to review")
+              number = pull_requests[0].get("number")
+              head_sha = run.get("head_sha")
+              if not number or not head_sha:
+                  fail("workflow_run payload carries no PR number or head SHA")
+
+          elif event_name == "workflow_dispatch":
+              raw = (os.environ.get("PR_NUMBER") or "").strip()
+              if not raw.isdigit() or int(raw) <= 0:
+                  fail(f"pr-number input must be a positive integer, got {raw!r}")
+              number = int(raw)
+              # The dispatch's own commit. Dispatch on the PR branch so this is the head;
+              # if it is not, the conductor answers 409 stale_head (design D3).
+              head_sha = os.environ.get("GITHUB_SHA", "")
+              if not head_sha:
+                  fail("GITHUB_SHA is empty, so the head SHA cannot be resolved")
+
+          elif event_name == "push":
+              # No pull request is in the payload, so there is no head to review
+              # (tasks.md TC2). A green skip, not a red failure.
+              skip("push event carries no pull request; nothing to review")
+
+          else:
+              fail(f"unsupported event {event_name or '(none)'}")
+
+          write_output("skip", "false")
+          write_output("pr_number", str(number))
+          write_output("head_sha", head_sha)
+          print(f"resolved PR #{number} at {head_sha[:12]}")
+
+      - name: Request the conductor review
+        if: steps.resolve.outputs.skip != 'true'
+        shell: python3 {0}
+        env:
+          CONDUCTOR_URL: ${{ inputs.conductor-url }}
+          CONDUCTOR_REVIEW_TOKEN: ${{ secrets.CONDUCTOR_REVIEW_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          HEAD_SHA: ${{ steps.resolve.outputs.head_sha }}
+        run: |
+          import json
+          import os
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          CONDUCTOR_URL = os.environ["CONDUCTOR_URL"].rstrip("/")
+          TOKEN = os.environ["CONDUCTOR_REVIEW_TOKEN"]
+          REPO = os.environ["REPO"]
+          PR_NUMBER = int(os.environ["PR_NUMBER"])
+          HEAD_SHA = os.environ["HEAD_SHA"]
+          POLL_SECONDS = float(os.environ.get("CONDUCTOR_POLL_SECONDS", "15"))
+          DEADLINE_SECONDS = float(
+              os.environ.get("CONDUCTOR_POLL_DEADLINE_SECONDS", "2700")
+          )
+          CALL_TIMEOUT_SECONDS = 10
+          MAX_TRANSPORT_FAILURES = 3
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+          def notice(message):
+              print(f"::notice::{message}")
+
+          def detail_of(payload):
+              if isinstance(payload, dict):
+                  detail = payload.get("detail")
+                  if isinstance(detail, dict):
+                      return detail
+                  if isinstance(detail, str):
+                      return {"message": detail}
+              return {}
+
+          def parse(raw):
+              try:
+                  return json.loads(raw.decode("utf-8") or "null")
+              except Exception:
+                  return None
+
+          def call(method, path, body=None):
+              data = None if body is None else json.dumps(body).encode("utf-8")
+              request = urllib.request.Request(CONDUCTOR_URL + path, data=data, method=method)
+              request.add_header("Authorization", f"Bearer {TOKEN}")
+              request.add_header("Accept", "application/json")
+              if data is not None:
+                  request.add_header("Content-Type", "application/json")
+              try:
+                  with urllib.request.urlopen(request, timeout=CALL_TIMEOUT_SECONDS) as response:
+                      return response.status, response.read()
+              except urllib.error.HTTPError as error:
+                  return error.code, error.read()
+
+          def unreachable(reason):
+              # Never include the URL or the token: the repo is public and logs are visible.
+              fail(f"conductor unreachable: {reason}")
+
+          def refused(code, payload):
+              detail = detail_of(payload)
+              error_code = detail.get("code") or "unknown"
+              message = detail.get("message") or ""
+              fail(f"conductor refused the review: {code} {error_code}: {message}".rstrip())
+
+          def finish(record):
+              """Exit on a terminal record; return the still-running status otherwise."""
+              status = record.get("status")
+              if status == "done":
+                  verdict = record.get("verdict") or "none"
+                  findings = record.get("findings")
+                  if isinstance(findings, list):
+                      count = len(findings)
+                  else:
+                      count = int(findings or 0)
+                  message = f"conductor review: {verdict}, {count} findings"
+                  if verdict in ("medium", "high"):
+                      fail(message)
+                  print(message)
+                  sys.exit(0)
+              if status == "failed":
+                  fail(f"conductor review failed: {record.get('failure') or 'unknown failure'}")
+              return status
+
+          payload = {"repo": REPO, "pr_number": PR_NUMBER, "head_sha": HEAD_SHA}
+          try:
+              code, raw = call("POST", "/api/v1/review", payload)
+          except (urllib.error.URLError, OSError) as error:
+              unreachable(getattr(error, "reason", error))
+
+          parsed = parse(raw)
+          if code in (200, 202):
+              if not isinstance(parsed, dict) or not parsed.get("id"):
+                  refused(code, parsed)
+              print(
+                  f"conductor review {parsed['id']} requested for PR #{PR_NUMBER} "
+                  f"at {HEAD_SHA[:12]} (status {parsed.get('status')})"
+              )
+              record = parsed
+          elif code == 409:
+              conflict = detail_of(parsed).get("code")
+              if conflict == "stale_head":
+                  notice(
+                      "conductor skipped this head (stale_head): a newer head gets its "
+                      "own review; for a dispatch, re-run on the PR branch with "
+                      "--ref <pr-branch>"
+                  )
+                  sys.exit(0)
+              if conflict == "pr_not_open":
+                  notice(
+                      "conductor skipped this head (pr_not_open): the pull request is "
+                      "not open, so there is no head to gate"
+                  )
+                  sys.exit(0)
+              refused(code, parsed)
+          elif code == 404 and detail_of(parsed).get("code") == "unknown_repo":
+              detail = detail_of(parsed)
+              fail(
+                  f"{REPO} is not a conductor-managed repo"
+                  + (f": {detail['message']}" if detail.get("message") else "")
+              )
+          elif code in (502, 503, 504) and not detail_of(parsed).get("code"):
+              unreachable(f"HTTP {code} from the conductor")
+          else:
+              refused(code, parsed)
+
+          transport_failures = 0
+          started = time.monotonic()
+          while True:
+              status = finish(record)
+              if time.monotonic() - started >= DEADLINE_SECONDS:
+                  fail(
+                      "conductor review did not finish in 45 minutes "
+                      f"(status {status or 'unknown'})"
+                  )
+              time.sleep(POLL_SECONDS)
+
+              try:
+                  code, raw = call("GET", f"/api/v1/review/{record['id']}")
+              except (urllib.error.URLError, OSError) as error:
+                  transport_failures += 1
+                  if transport_failures >= MAX_TRANSPORT_FAILURES:
+                      unreachable(getattr(error, "reason", error))
+                  continue
+
+              parsed = parse(raw)
+              if code in (502, 503, 504) and not detail_of(parsed).get("code"):
+                  transport_failures += 1
+                  if transport_failures >= MAX_TRANSPORT_FAILURES:
+                      unreachable(f"HTTP {code} from the conductor")
+                  continue
+              transport_failures = 0
+
+              if code >= 400:
+                  refused(code, parsed)
+              if not isinstance(parsed, dict):
+                  refused(code, parsed)
+              record = parsed
