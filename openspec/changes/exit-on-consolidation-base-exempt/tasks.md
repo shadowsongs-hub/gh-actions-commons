@@ -34,7 +34,7 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:1:end -->
 
 
-- [ ] 1.1 In `.github/workflows/conductor-review.yml`, in the `elif code == 409:` branch,
+- [x] 1.1 In `.github/workflows/conductor-review.yml`, in the `elif code == 409:` branch,
       add a `consolidation_base_exempt` case that prints the D3 notice and calls
       `sys.exit(0)`, before the final `refused(code, parsed)` (design D1, D2, D3)
 <!-- opsx:tdd:1.1:begin -->
@@ -57,11 +57,11 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:2:end -->
 
 
-- [ ] 2.1 In `conductor-review/tests/test_conductor_review.py`, add
+- [x] 2.1 In `conductor-review/tests/test_conductor_review.py`, add
       `"consolidation_base_exempt"` to the parametrize of
       `test_tc9_conflict_passes_with_notice`, and add a `409` unknown-code case to
       `test_tc8_gateway_failure_vs_refusal` (design D4)
-- [ ] 2.2 Run `python -m pytest --import-mode=importlib -q */tests` and `actionlint`
+- [x] 2.2 Run `python -m pytest --import-mode=importlib -q */tests` and `actionlint`
       (config `.github/actionlint.yaml`) from the repo root; both pass
 
 ## 3. Docs
@@ -74,7 +74,7 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:3:end -->
 
 
-- [ ] 3.1 In `README.md`, add the `409 consolidation_base_exempt` row to the
+- [x] 3.1 In `README.md`, add the `409 consolidation_base_exempt` row to the
       `conductor-review` result mapping table, after the `409 pr_not_open` row (design D5)
 
 <!-- opsx:metadata:begin -->
