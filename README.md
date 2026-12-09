@@ -424,6 +424,7 @@ down, not a wiring mistake.
 | record `failed` | ❌ fail: `conductor review failed: <failure>` |
 | `409 stale_head` | ✅ pass with a notice: a newer head gets its own review |
 | `409 pr_not_open` | ✅ pass with a notice: a closed PR has no head to gate |
+| `409 consolidation_base_exempt` | ✅ pass with a notice: a consolidation sub-task PR is reviewed at the roll-up PR to main |
 | `404 unknown_repo` | ❌ fail: `<repo> is not a conductor-managed repo` |
 | conductor unreachable (refused, DNS, timeout, `502`/`503`/`504` with no error code) | ❌ fail: `conductor unreachable: <reason>` |
 | no result within 45 minutes | ❌ fail: `conductor review did not finish in 45 minutes (status <s>)` |

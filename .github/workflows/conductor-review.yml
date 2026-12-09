@@ -270,6 +270,13 @@ jobs:
                       "not open, so there is no head to gate"
                   )
                   sys.exit(0)
+              if conflict == "consolidation_base_exempt":
+                  notice(
+                      "conductor skipped this head (consolidation_base_exempt): the pull "
+                      "request targets a consolidation branch, so it is reviewed once at "
+                      "the roll-up PR to main"
+                  )
+                  sys.exit(0)
               refused(code, parsed)
           elif code == 404 and detail_of(parsed).get("code") == "unknown_repo":
               detail = detail_of(parsed)

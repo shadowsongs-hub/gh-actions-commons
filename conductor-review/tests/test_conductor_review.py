@@ -342,8 +342,12 @@ def test_tc7_closed_port_reports_conductor_unreachable(tmp_path):
             ),
             "conductor refused the review",
         ),
+        pytest.param(
+            (409, {"detail": {"code": "some_new_code", "message": "x"}}),
+            "conductor refused the review",
+        ),
     ],
-    ids=["502-non-json", "503-with-code"],
+    ids=["502-non-json", "503-with-code", "409-unknown-code"],
 )
 def test_tc8_gateway_failure_vs_refusal(tmp_path, post_response, expected):
     with _server(post_response=post_response) as server:
@@ -355,7 +359,9 @@ def test_tc8_gateway_failure_vs_refusal(tmp_path, post_response, expected):
 # ---------------------------------------------------------- TC9 and TC10: 409 and 404
 
 
-@pytest.mark.parametrize("code", ["stale_head", "pr_not_open"])
+@pytest.mark.parametrize(
+    "code", ["stale_head", "pr_not_open", "consolidation_base_exempt"]
+)
 def test_tc9_conflict_passes_with_notice(tmp_path, code):
     with _server(
         post_response=(409, {"detail": {"code": code, "message": "not this head"}})
