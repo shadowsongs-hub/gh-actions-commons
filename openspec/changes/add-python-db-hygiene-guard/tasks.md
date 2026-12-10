@@ -34,7 +34,7 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:1:end -->
 
 
-- [ ] 1.1 Create `python-db-hygiene-guard/check_db_hygiene.py` from agentic-conductor
+- [x] 1.1 Create `python-db-hygiene-guard/check_db_hygiene.py` from agentic-conductor
       `bin/check_db_hygiene.py` @ `1a3fcd582`, with the D1 argparse CLI (`PATH ...`,
       `--db-receivers`, `--ignore`, `--annotations`), the D2 exit codes and messages, the
       `receivers` keyword on `check_source` / `check_paths`, and the D4 docstring edits. Shebang
@@ -51,10 +51,10 @@ The `testing` context has the full rules. It wins over any other test instructio
     - TC5: main([<path that does not exist>]) → exit 2; main([<file with a syntax error>]) → exit 2
     - TC6: main(['--annotations', <bad file>]) → exit 1 and stdout has '::error file=<path>,line=<n>::DB00x'
 <!-- opsx:tdd:1.1:end -->
-- [ ] 1.2 Add `python-db-hygiene-guard/tests/test_db_hygiene.py`: port the three DB001-DB003
+- [x] 1.2 Add `python-db-hygiene-guard/tests/test_db_hygiene.py`: port the three DB001-DB003
       tests from agentic-conductor `tests/unit/test_db_perf_guards.py` @ `1a3fcd582`, and add
       the D6 cases as parametrize rows
-- [ ] 1.3 Add `python-db-hygiene-guard/tests/fixtures/good/app.py` and
+- [x] 1.3 Add `python-db-hygiene-guard/tests/fixtures/good/app.py` and
       `python-db-hygiene-guard/tests/fixtures/bad/app.py` (D7)
 
 ## 2. Action and hook
@@ -67,10 +67,10 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:2:end -->
 
 
-- [ ] 2.1 Add `python-db-hygiene-guard/action.yml`: composite, inputs `paths`, `db-receivers`,
+- [x] 2.1 Add `python-db-hygiene-guard/action.yml`: composite, inputs `paths`, `db-receivers`,
       `ignore`, mapped as in D5, always passing `--annotations`
-- [ ] 2.2 Add `.pre-commit-hooks.yaml` at the repo root with the D3 hook `python-db-hygiene`
-- [ ] 2.3 In `.github/workflows/ci.yml` job `action-smoke`, add the D7 steps: the action passes
+- [x] 2.2 Add `.pre-commit-hooks.yaml` at the repo root with the D3 hook `python-db-hygiene`
+- [x] 2.3 In `.github/workflows/ci.yml` job `action-smoke`, add the D7 steps: the action passes
       on `python-db-hygiene-guard/tests/fixtures/good`, fails on
       `python-db-hygiene-guard/tests/fixtures/bad`, and an assert step checks the failure outcome
 <!-- opsx:tdd:2.3:begin -->
@@ -89,13 +89,13 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:3:end -->
 
 
-- [ ] 3.1 Add `python-db-hygiene-guard/README.md` in the `sops-guard/README.md` shape: one
+- [x] 3.1 Add `python-db-hygiene-guard/README.md` in the `sops-guard/README.md` shape: one
       table row per rule (what it catches, the fix, the suppression marker), Usage for the
       action and for pre-commit (`rev:` pinned to a SHA, R4), the Inputs table, exit codes
       (D2), and the whitespace-split note on `paths` (D5)
-- [ ] 3.2 Add a `python-db-hygiene-guard` row to the Catalog table in `README.md`, kind
+- [x] 3.2 Add a `python-db-hygiene-guard` row to the Catalog table in `README.md`, kind
       `Composite action`, status Current
-- [ ] 3.3 Run `python -m pytest --import-mode=importlib -q */tests`, `actionlint` (config
+- [x] 3.3 Run `python -m pytest --import-mode=importlib -q */tests`, `actionlint` (config
       `.github/actionlint.yaml`), and
       `pre-commit try-repo . python-db-hygiene --files python-db-hygiene-guard/tests/fixtures/bad/app.py`
       (expect a failure listing DB001-DB003) from the repo root; quote the output in the PR

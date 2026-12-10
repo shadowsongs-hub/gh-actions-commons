@@ -160,3 +160,20 @@ jobs:
         env:
           OUTCOME: ${{ steps.sg-bad.outcome }}
         run: test "$OUTCOME" = failure
+
+      - name: python-db-hygiene-guard passes on a good fixture
+        uses: ./python-db-hygiene-guard
+        with:
+          paths: python-db-hygiene-guard/tests/fixtures/good
+
+      - name: python-db-hygiene-guard fails on a bad fixture
+        id: dbh-bad
+        continue-on-error: true
+        uses: ./python-db-hygiene-guard
+        with:
+          paths: python-db-hygiene-guard/tests/fixtures/bad
+
+      - name: Assert the db-hygiene guard failed
+        env:
+          OUTCOME: ${{ steps.dbh-bad.outcome }}
+        run: test "$OUTCOME" = failure

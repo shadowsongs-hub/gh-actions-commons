@@ -1,0 +1,5 @@
+- id: python-db-hygiene
+  name: python db hygiene (DB001-DB003)
+  entry: python-db-hygiene-guard/check_db_hygiene.py
+  language: script
+  types: [python]

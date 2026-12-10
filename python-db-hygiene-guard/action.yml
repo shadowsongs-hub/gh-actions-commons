@@ -1,0 +1,39 @@
+name: python db hygiene guard
+description: >-
+  Fail when a Python service makes a sync DB call on the event loop inside a FastAPI
+  async GET handler (DB001), builds `aliased(...)` per call (DB002), or validates a
+  Pydantic model twice (DB003).
+
+inputs:
+  paths:
+    description: >-
+      Whitespace-separated files or directories to check. Directories are walked for
+      `*.py`; other files are skipped. A path with a space is not supported.
+    default: "src"
+  db-receivers:
+    description: >-
+      Comma-separated receiver names that DB001 treats as a DB handle, for example
+      `session,db,repo`.
+    default: "session,db,repo,read_repo"
+  ignore:
+    description: >-
+      Comma-separated rule codes to skip, for example `DB003`. Empty means none.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check DB hygiene
+      shell: bash
+      env:
+        DBH_PATHS: ${{ inputs.paths }}
+        DBH_RECEIVERS: ${{ inputs.db-receivers }}
+        DBH_IGNORE: ${{ inputs.ignore }}
+      run: |
+        set -euo pipefail
+        args=(--db-receivers "$DBH_RECEIVERS" --annotations)
+        if [ -n "$DBH_IGNORE" ]; then
+          args+=(--ignore "$DBH_IGNORE")
+        fi
+        read -ra targets <<< "$DBH_PATHS"
+        python3 "$GITHUB_ACTION_PATH/check_db_hygiene.py" "${args[@]}" "${targets[@]}"
