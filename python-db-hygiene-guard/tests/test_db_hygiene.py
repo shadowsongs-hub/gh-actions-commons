@@ -151,12 +151,13 @@ def test_missing_path_and_syntax_error_exit_2(tmp_path: Path) -> None:
     assert hygiene.main([str(broken)]) == 2
 
 
-def test_annotations_print_error_lines(tmp_path: Path, capsys) -> None:
+def test_annotations_print_error_lines(tmp_path: Path, capsys, monkeypatch) -> None:
     target = tmp_path / "app.py"
     target.write_text(_DB003_ONLY, encoding="utf-8")
-    assert hygiene.main(["--annotations", str(target)]) == 1
+    monkeypatch.chdir(tmp_path)
+    assert hygiene.main(["--annotations", "app.py"]) == 1
     out = capsys.readouterr().out
-    assert f"::error file={target},line=3::DB003 " in out
+    assert "::error file=app.py,line=3::DB003 " in out
 
 
 # ---------------------------------------------------------------------------
