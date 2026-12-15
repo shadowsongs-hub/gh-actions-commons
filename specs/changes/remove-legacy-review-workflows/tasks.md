@@ -26,7 +26,7 @@
 
 ## 3. Merge gate
 
-- [ ] 3.1 Before merge, confirm no caller is left (design D5, R1, R2): run
+- [x] 3.1 Before merge, confirm no caller is left (design D5, R1, R2): run
       `gh search code "gh-actions-commons" --owner Shadowsong27 --owner shadowsongs-hub --owner advance-stock-picker --json repository,path`
       and check that no hit outside `specs/` or `openspec/` planning records names
       `pi-pr-review.yml`, `conductor-review.yml` or `opencode-review`; and list
