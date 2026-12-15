@@ -1,15 +1,11 @@
 name: CI
 
-# Guards the shared pi reviewer's shell (model fallback, security posture, model
-# attribution) and the cost-gate decision logic. The tests extract the real steps out
-# of `pi-pr-review.yml` and run them against a stub `pi` + the real extractor + stubbed
-# GitHub APIs, so this needs NO self-hosted runner and NO provider auth — it runs on a
-# hosted runner. The reusable `pi-pr-review.yml` is `on: workflow_call`, so it never
-# runs here directly; this is the only workflow that executes on push/PR.
+# Runs the unit tests of the shared composite actions. Every unit with a `tests/`
+# directory is collected by the glob below, so a new unit needs no CI edit. The tests
+# run on a hosted runner with no self-hosted runner and no provider auth.
 #
-# Every unit with a `tests/` directory is collected by the glob below, so a new
-# unit needs no CI edit. `action-smoke` runs each composite action through its
-# real `action.yml` against fixtures, which unit tests of the script cannot cover.
+# `action-smoke` runs each composite action through its real `action.yml` against
+# fixtures, which unit tests of the script cannot cover.
 
 on:
   push:
@@ -17,7 +13,7 @@ on:
   pull_request:
 
 jobs:
-  reviewer-tests:
+  unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,9 +23,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Show node (post + gate steps are github-script JS)
-        run: node --version
 
       - name: Install test deps
         run: python -m pip install --quiet pytest pyyaml
