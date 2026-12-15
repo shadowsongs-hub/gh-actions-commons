@@ -1,0 +1,54 @@
+name: public repo hygiene
+description: >-
+  Fail when a tracked text file leaks a private IPv4 address, a Tailscale
+  address, an internal hostname, a private package index URL, or a
+  caller-supplied regex.
+
+inputs:
+  working-directory:
+    description: Repo root to scan. Other paths are relative to it.
+    default: "."
+  extra-patterns:
+    description: >-
+      Newline-separated Python regexes. A matching line is reported as
+      extra-pattern-<n>, the 1-based non-blank line number. Blank lines are
+      skipped.
+    default: ""
+  ignore-paths:
+    description: >-
+      Newline-separated path patterns to skip. A pattern without `/` matches
+      the file name; one with `/` matches the path; one ending in `/` matches
+      everything under that directory.
+    default: ""
+  ignore-file:
+    description: >-
+      Ignore file, relative to the working directory. A missing file means no
+      file ignores.
+    default: .public-hygiene-ignore
+
+outputs:
+  findings:
+    description: Number of findings.
+    value: ${{ steps.scan.outputs.findings }}
+
+runs:
+  using: composite
+  steps:
+    - name: Scan for private details
+      id: scan
+      shell: bash
+      env:
+        PRH_ROOT: ${{ inputs.working-directory }}
+        PRH_EXTRA_PATTERNS: ${{ inputs.extra-patterns }}
+        PRH_IGNORE_PATHS: ${{ inputs.ignore-paths }}
+        PRH_IGNORE_FILE: ${{ inputs.ignore-file }}
+      run: |
+        set -euo pipefail
+        args=(--root "$PRH_ROOT" --ignore-file "$PRH_IGNORE_FILE")
+        while IFS= read -r p || [ -n "$p" ]; do
+          if [ -n "$p" ]; then args+=(--extra-pattern "$p"); fi
+        done <<< "$PRH_EXTRA_PATTERNS"
+        while IFS= read -r p || [ -n "$p" ]; do
+          if [ -n "$p" ]; then args+=(--ignore-path "$p"); fi
+        done <<< "$PRH_IGNORE_PATHS"
+        python3 "$GITHUB_ACTION_PATH/hygiene.py" "${args[@]}"

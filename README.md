@@ -10,6 +10,7 @@ Shared, generic CI building blocks for GitHub Actions: reusable workflows and co
 | [`junit-go-dark-guard`](junit-go-dark-guard/) | Composite action | ✅ **Current** | Fails when a test suite ran nothing or skipped everything, which a test step reports as green. |
 | [`registry-tag-exists`](registry-tag-exists/) | Composite action | ✅ **Current** | Checks whether an image tag is already in a v2 registry, to publish each version once. |
 | [`sops-guard`](sops-guard/) | Composite action | ✅ **Current** | Fails on a committed plain `.env`, a partly encrypted SOPS file, or recipients that drifted from `.sops.yaml`. |
+| [`public-repo-hygiene`](public-repo-hygiene/) | Composite action | ✅ **Current** | Fails when a tracked file leaks a private IPv4 address, a Tailscale address, an internal hostname, a private package index URL, or a caller-supplied regex. |
 
 ---
 

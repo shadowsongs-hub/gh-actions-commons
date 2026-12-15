@@ -153,3 +153,44 @@ jobs:
         env:
           OUTCOME: ${{ steps.sg-bad.outcome }}
         run: test "$OUTCOME" = failure
+
+      - name: Build public-repo-hygiene fixture repos
+        run: |
+          set -euo pipefail
+          good="$RUNNER_TEMP/hygiene-good"
+          bad="$RUNNER_TEMP/hygiene-bad"
+          rm -rf "$good" "$bad"
+          mkdir -p "$good/docs" "$bad"
+          git -C "$good" init -q
+          git -C "$bad" init -q
+          printf 'doc address 192.0.2.10\nindex https://example.com/simple\n' > "$good/docs/guide.md"
+          printf 'ignored.txt\n' > "$good/.public-hygiene-ignore"
+          printf 'host 10.0.0.5\n' > "$good/ignored.txt"
+          printf 'host 10.0.0.5\nsource https://pypi.corp.lan/simple\ntoken acme-secret\n' > "$bad/leak.txt"
+          git -C "$good" add -A
+          git -C "$bad" add -A
+
+      - name: public-repo-hygiene passes on a clean repo
+        id: hygiene-good
+        uses: ./public-repo-hygiene
+        with:
+          working-directory: ${{ runner.temp }}/hygiene-good
+
+      - name: public-repo-hygiene fails on a leaking repo
+        id: hygiene-bad
+        continue-on-error: true
+        uses: ./public-repo-hygiene
+        with:
+          working-directory: ${{ runner.temp }}/hygiene-bad
+          extra-patterns: acme-secret
+
+      - name: Assert the public-repo-hygiene outcomes
+        env:
+          GOOD_FINDINGS: ${{ steps.hygiene-good.outputs.findings }}
+          BAD_OUTCOME: ${{ steps.hygiene-bad.outcome }}
+          BAD_FINDINGS: ${{ steps.hygiene-bad.outputs.findings }}
+        run: |
+          set -euo pipefail
+          test "$GOOD_FINDINGS" = 0
+          test "$BAD_OUTCOME" = failure
+          test "$BAD_FINDINGS" -ge 3

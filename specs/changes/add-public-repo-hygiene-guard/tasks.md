@@ -34,7 +34,7 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:1:end -->
 
 
-- [ ] 1.1 Create `public-repo-hygiene/hygiene.py` (stdlib only, design D1): list tracked
+- [x] 1.1 Create `public-repo-hygiene/hygiene.py` (stdlib only, design D1): list tracked
       files with `git ls-files -z`, apply the ignore patterns (D4), skip binary and missing
       files (D5), and run the rules `private-ipv4`, `tailscale-ipv4`, `internal-hostname`,
       `internal-package-index` and `extra-pattern-<n>` on each line (D3).
@@ -52,7 +52,7 @@ The `testing` context has the full rules. It wins over any other test instructio
     - TC7: a private address in a path matched by an ignore pattern — a name pattern (`*.lock`), a path pattern (`docs/*.md`), a directory pattern (`vendor/`), from the input and from the ignore file with a `#` comment line → no finding; the same file not ignored → a finding
     - TC8: a private address in an untracked file, in a tracked binary file (NUL byte in the first 8192 bytes) and in a tracked file deleted from disk → no finding and no error
 <!-- opsx:tdd:1.1:end -->
-- [ ] 1.2 Add the CLI `main` to `hygiene.py`: arguments `--root`, `--extra-pattern`
+- [x] 1.2 Add the CLI `main` to `hygiene.py`: arguments `--root`, `--extra-pattern`
       (repeatable), `--ignore-path` (repeatable) and `--ignore-file`; print each finding as
       `<path>:<line>: <rule>` plus the `::error` annotation, then a summary line; write
       `findings=<n>` to `$GITHUB_OUTPUT` when set; exit 0, 1 or 2 (D2, D6). Never print the
@@ -67,7 +67,7 @@ The `testing` context has the full rules. It wins over any other test instructio
     - TC3: main with --extra-pattern `(` (invalid regex) → exit 2 and an error naming extra-pattern 1; main with --root on a directory that is not a git work tree → exit 2
     - TC4: main with --ignore-file pointing at a missing file → no error; the scan runs with no file ignores
 <!-- opsx:tdd:1.2:end -->
-- [ ] 1.3 Create `public-repo-hygiene/tests/test_public_repo_hygiene.py` with unit tests
+- [x] 1.3 Create `public-repo-hygiene/tests/test_public_repo_hygiene.py` with unit tests
       that build a temp git repo, as `sops-guard/tests/test_sops_guard.py` does (D7, R5).
       Cover the failing cases (each private block, a Tailscale address, internal hostnames,
       an internal index URL, an extra pattern), the passing cases (RFC 5737 addresses,
@@ -90,15 +90,15 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:2:end -->
 
 
-- [ ] 2.1 Create `public-repo-hygiene/action.yml` with the inputs `working-directory`,
+- [x] 2.1 Create `public-repo-hygiene/action.yml` with the inputs `working-directory`,
       `extra-patterns`, `ignore-paths` and `ignore-file` and the output `findings` (D2). The
       step passes inputs through `env`, splits the newline lists into repeated arguments as
       `sops-guard/action.yml` does, and runs `python3 "$GITHUB_ACTION_PATH/hygiene.py"`.
-- [ ] 2.2 Create `public-repo-hygiene/README.md`: purpose, the rule table (D3), inputs and
+- [x] 2.2 Create `public-repo-hygiene/README.md`: purpose, the rule table (D3), inputs and
       output (D2), ignore format (D4), report format (D6), a usage example pinned to
       `shadowsongs-hub/gh-actions-commons/public-repo-hygiene@main`, and the false-positive
       notes R1 to R3. Use only RFC 5737 addresses and RFC 2606 names in examples.
-- [ ] 2.3 Add a `public-repo-hygiene` row to the catalog table in the root `README.md`.
+- [x] 2.3 Add a `public-repo-hygiene` row to the catalog table in the root `README.md`.
 
 ## 3. CI smoke
 
@@ -110,7 +110,7 @@ The `testing` context has the full rules. It wins over any other test instructio
 <!-- opsx:phase-summary:3:end -->
 
 
-- [ ] 3.1 In `.github/workflows/ci.yml` job `action-smoke`, add steps after the sops-guard
+- [x] 3.1 In `.github/workflows/ci.yml` job `action-smoke`, add steps after the sops-guard
       steps (D7): build a good and a bad fixture git repo in `$RUNNER_TEMP`; run the action
       on the good repo (RFC 5737 address, `example.com` index URL, and a private address in a
       path skipped through `.public-hygiene-ignore`) and expect success with `findings` 0;
@@ -122,7 +122,7 @@ The `testing` context has the full rules. It wins over any other test instructio
   - **Expected Output**: The good-repo step succeeds with outputs.findings == 0; the bad-repo step outcome is failure with outputs.findings >= 3; the assert step passes.
   - **Validation**: gh run view on the PR's CI run shows action-smoke green.
 <!-- opsx:tdd:3.1:end -->
-- [ ] 3.2 From the repo root run `python -m pytest --import-mode=importlib -q */tests` and
+- [x] 3.2 From the repo root run `python -m pytest --import-mode=importlib -q */tests` and
       confirm it passes.
 
 <!-- opsx:metadata:begin -->
