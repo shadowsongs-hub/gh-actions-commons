@@ -194,3 +194,50 @@ jobs:
           test "$GOOD_FINDINGS" = 0
           test "$BAD_OUTCOME" = failure
           test "$BAD_FINDINGS" -ge 3
+      - name: Build db-hygiene fixture directories
+        run: |
+          set -euo pipefail
+          good="$RUNNER_TEMP/dbh-good/src"
+          bad="$RUNNER_TEMP/dbh-bad/src"
+          rm -rf "$RUNNER_TEMP/dbh-good" "$RUNNER_TEMP/dbh-bad"
+          mkdir -p "$good" "$bad"
+          cat > "$good/routes.py" <<'EOF'
+          import asyncio
+          from fastapi import FastAPI
+
+          app = FastAPI()
+
+          def _query(engine):
+              with Session(engine) as s:
+                  return s.execute("SELECT 1")
+
+          @app.get("/ok")
+          async def ok(engine):
+              return await asyncio.to_thread(_query, engine)
+          EOF
+          cat > "$bad/routes.py" <<'EOF'
+          from fastapi import FastAPI
+
+          app = FastAPI()
+
+          @app.get("/bad")
+          async def bad(session):
+              return session.execute("SELECT 1")
+          EOF
+
+      - name: db-hygiene passes on a clean repo
+        uses: ./db-hygiene
+        with:
+          working-directory: ${{ runner.temp }}/dbh-good
+
+      - name: db-hygiene fails on an async-route sync DB call
+        id: dbh-bad
+        continue-on-error: true
+        uses: ./db-hygiene
+        with:
+          working-directory: ${{ runner.temp }}/dbh-bad
+
+      - name: Assert the db-hygiene outcome
+        env:
+          OUTCOME: ${{ steps.dbh-bad.outcome }}
+        run: test "$OUTCOME" = failure

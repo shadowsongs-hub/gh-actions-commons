@@ -1,0 +1,73 @@
+name: db hygiene
+description: >-
+  Run shadowsongs-kit-py's stdlib-only AST linter (ss-db-hygiene) to catch sync
+  DB calls in async routes, uncached aliased(), double Pydantic validation, and
+  unindexed time-window columns.
+
+inputs:
+  working-directory:
+    description: Repository or package directory to run ss-db-hygiene in.
+    default: "."
+  paths:
+    description: >-
+      Optional newline- or space-separated paths (relative to working-directory)
+      to lint. When empty, ss-db-hygiene defaults to ./src if present, else `.`.
+    default: ""
+  config:
+    description: >-
+      Optional path to pyproject.toml (relative to working-directory). When
+      empty, ss-db-hygiene auto-discovers the nearest pyproject.toml.
+    default: ""
+  ignore:
+    description: >-
+      Optional newline- or comma-separated rule codes to ignore (e.g. DB004).
+    default: ""
+  version:
+    description: >-
+      PEP 440 version specifier for shadowsongs-kit-py on PyPI.
+    default: ">=0.2.0,<1.0"
+  python-version:
+    description: Python version used by uvx to run ss-db-hygiene.
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        enable-cache: false
+
+    - name: Run ss-db-hygiene
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DBH_PATHS: ${{ inputs.paths }}
+        DBH_CONFIG: ${{ inputs.config }}
+        DBH_IGNORE: ${{ inputs.ignore }}
+        DBH_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [ -n "$DBH_CONFIG" ]; then
+          args+=(--config "$DBH_CONFIG")
+        fi
+        if [ -n "$DBH_IGNORE" ]; then
+          while IFS= read -r code; do
+            code="${code//[[:space:]]/}"
+            if [ -n "$code" ]; then
+              args+=(--ignore "$code")
+            fi
+          done <<< "$(printf '%s\n' "$DBH_IGNORE" | tr ',' '\n')"
+        fi
+        if [ -n "$DBH_PATHS" ]; then
+          while IFS= read -r line; do
+            for p in $line; do
+              if [ -n "$p" ]; then
+                args+=("$p")
+              fi
+            done
+          done <<< "$DBH_PATHS"
+        fi
+        uvx --from "shadowsongs-kit-py${DBH_VERSION}" ss-db-hygiene "${args[@]}"
