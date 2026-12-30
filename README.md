@@ -11,6 +11,7 @@ Shared, generic CI building blocks for GitHub Actions: reusable workflows and co
 | [`registry-tag-exists`](registry-tag-exists/) | Composite action | ✅ **Current** | Checks whether an image tag is already in a v2 registry, to publish each version once. |
 | [`sops-guard`](sops-guard/) | Composite action | ✅ **Current** | Fails on a committed plain `.env`, a partly encrypted SOPS file, or recipients that drifted from `.sops.yaml`. |
 | [`public-repo-hygiene`](public-repo-hygiene/) | Composite action | ✅ **Current** | Fails when a tracked file leaks a private IPv4 address, a Tailscale address, an internal hostname, a private package index URL, or a caller-supplied regex. |
+| [`db-hygiene`](db-hygiene/) | Composite action | ✅ **Current** | Runs `shadowsongs-kit-py`'s `ss-db-hygiene` AST lint for PostgreSQL/SQLAlchemy/FastAPI anti-patterns (`DB001`–`DB005`). |
 
 ---
 
