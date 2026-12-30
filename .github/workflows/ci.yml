@@ -207,12 +207,13 @@ jobs:
 
           app = FastAPI()
 
-          def _query(session):
-              return session.execute("SELECT 1")
+          def _query(engine):
+              with Session(engine) as s:
+                  return s.execute("SELECT 1")
 
           @app.get("/ok")
-          async def ok(session):
-              return await asyncio.to_thread(_query, session)
+          async def ok(engine):
+              return await asyncio.to_thread(_query, engine)
           EOF
           cat > "$bad/routes.py" <<'EOF'
           from fastapi import FastAPI
